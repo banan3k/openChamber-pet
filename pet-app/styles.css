@@ -10,6 +10,8 @@ body {
 
 body {
   user-select: none;
+  --pet-width: 96px;
+  --pet-height: 104px;
 }
 
 #stage {
@@ -26,8 +28,8 @@ body {
   right: 0;
   bottom: 0;
   display: block;
-  width: 96px;
-  height: 104px;
+  width: var(--pet-width);
+  height: var(--pet-height);
   -webkit-app-region: drag;
 }
 
@@ -35,7 +37,7 @@ body {
   position: relative;
   flex: none;
   width: 220px;
-  height: 104px;
+  height: var(--pet-height);
 }
 
 #todo-dots {
@@ -46,7 +48,7 @@ body {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 7px;
-  width: 112px;
+  width: calc(220px - var(--pet-width) - 12px);
   -webkit-app-region: no-drag;
 }
 

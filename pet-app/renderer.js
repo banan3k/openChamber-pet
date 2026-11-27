@@ -1,7 +1,7 @@
 const CELL_W = 192
 const CELL_H = 208
-const WIDTH = 96
-const HEIGHT = 104
+let width = 96
+let height = 104
 
 const BUBBLE_W = 220
 const BUBBLE_H = 32
@@ -25,13 +25,9 @@ const ctx = canvas.getContext("2d")
 const bubblesEl = document.getElementById("bubbles")
 const todoDotsEl = document.getElementById("todo-dots")
 
-window.petWindow?.onBubbleSide((side) => {
-  document.body.dataset.bubbleSide = side
-})
-
 const dpr = window.devicePixelRatio || 1
-canvas.width = WIDTH * dpr
-canvas.height = HEIGHT * dpr
+canvas.width = width * dpr
+canvas.height = height * dpr
 ctx.scale(dpr, dpr)
 
 let state = "idle"
@@ -41,6 +37,22 @@ let todos = []
 let frameIndex = 0
 let frameElapsed = 0
 let lastTs = 0
+
+window.petWindow?.onSize(({ width: nextWidth, height: nextHeight }) => {
+  if (width === nextWidth && height === nextHeight) return
+  width = nextWidth
+  height = nextHeight
+  canvas.width = width * dpr
+  canvas.height = height * dpr
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  document.body.style.setProperty("--pet-width", `${width}px`)
+  document.body.style.setProperty("--pet-height", `${height}px`)
+  resizeWindow()
+})
+
+window.petWindow?.onBubbleSide((side) => {
+  document.body.dataset.bubbleSide = side
+})
 
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
 const sprites = new Map()
@@ -119,9 +131,9 @@ function renderTodos() {
 
 function resizeWindow() {
   const count = Math.min(tasks.length, MAX_BUBBLES)
-  const width = count > 0 || todos.length > 0 ? BUBBLE_W + 8 : WIDTH
-  const height = HEIGHT + (count > 0 ? count * (BUBBLE_H + BUBBLE_GAP) + BUBBLE_GAP : 0)
-  window.petWindow?.resize(width, height)
+  const windowWidth = count > 0 || todos.length > 0 ? Math.max(BUBBLE_W + 8, width) : width
+  const windowHeight = height + (count > 0 ? count * (BUBBLE_H + BUBBLE_GAP) + BUBBLE_GAP : 0)
+  window.petWindow?.resize(windowWidth, windowHeight, width, height)
 }
 
 function setTodos(next) {
@@ -140,14 +152,14 @@ function setTasks(next) {
 
 function draw() {
   const img = sprites.get(petId)
-  ctx.clearRect(0, 0, WIDTH, HEIGHT)
+  ctx.clearRect(0, 0, width, height)
   if (!img || !img.complete || !img.naturalWidth) return
 
   const anim = ANIMATIONS[state] || ANIMATIONS.idle
   const col = frameIndex % anim.frames
   const row = anim.row
   ctx.imageSmoothingEnabled = true
-  ctx.drawImage(img, col * CELL_W, row * CELL_H, CELL_W, CELL_H, 0, 0, WIDTH, HEIGHT)
+  ctx.drawImage(img, col * CELL_W, row * CELL_H, CELL_W, CELL_H, 0, 0, width, height)
 }
 
 function tick(ts) {

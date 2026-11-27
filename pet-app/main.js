@@ -31,13 +31,21 @@ if (!gotSingleInstanceLock) {
   app.quit()
 }
 
-const SCALE = 0.5
-const WIDTH = Math.round(192 * SCALE)
-const HEIGHT = Math.round(208 * SCALE)
+const SIZES = {
+  small: { width: 72, height: 78 },
+  medium: { width: 96, height: 104 },
+  big: { width: 144, height: 156 },
+}
+// macOS can paint an opaque rounded background on very narrow native windows.
+// Keep the known-transparent Medium width; Small still draws at 72px inside it.
+const MIN_WINDOW_WIDTH = process.platform === "darwin" ? SIZES.medium.width : 0
 const TOGGLE_SHORTCUT = "CommandOrControl+Alt+P"
 
 let win = null
 let currentPetId = null
+let currentSize = "medium"
+let petWidth = SIZES.medium.width
+let petHeight = SIZES.medium.height
 let pets = []
 let serverFailures = 0
 let bubbleSide = "left"
@@ -49,6 +57,7 @@ async function pollServer() {
     if (res.ok) {
       serverFailures = 0
       const data = await res.json()
+      if (Object.hasOwn(SIZES, data.size) && data.size !== currentSize) applySize(data.size)
       if (typeof data.toggleSeq === "number") {
         if (lastToggleSeq !== null && data.toggleSeq !== lastToggleSeq) {
           toggleWindow()
@@ -92,6 +101,7 @@ async function fetchPets() {
     const res = await fetch(`${serverUrl}/state`)
     const state = await res.json()
     currentPetId = state.petId
+    if (Object.hasOwn(SIZES, state.size)) applySize(state.size)
   } catch {}
 }
 
@@ -103,6 +113,22 @@ async function selectPet(id) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ id }),
     })
+  } catch {}
+}
+
+function applySize(size) {
+  currentSize = size
+  win?.webContents.send("pet:size", SIZES[size])
+}
+
+async function selectSize(size) {
+  try {
+    const res = await fetch(`${serverUrl}/size`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ size }),
+    })
+    if (res.ok) applySize(size)
   } catch {}
 }
 
@@ -120,6 +146,15 @@ function buildMenu() {
       submenu: petItems.length ? petItems : [{ label: "No pets found", enabled: false }],
     },
     { type: "separator" },
+    {
+      label: "Size",
+      submenu: Object.keys(SIZES).map((size) => ({
+        label: size === "medium" ? "Medium (default)" : size[0].toUpperCase() + size.slice(1),
+        type: "radio",
+        checked: size === currentSize,
+        click: () => selectSize(size),
+      })),
+    },
     { label: "Hide pet", click: () => hideWindow() },
   ]
   return Menu.buildFromTemplate(template)
@@ -153,22 +188,29 @@ function positionWindow() {
   win.setPosition(Math.round(x), Math.round(y))
 }
 
-function resizeWindow(width, height) {
+function resizeWindow(width, height, nextPetWidth = petWidth, nextPetHeight = petHeight) {
   if (!win) return
   const bounds = win.getBounds()
   // Anchor the pet itself, not the transparent window around its bubbles.
-  const petX = bounds.x + (bubbleSide === "left" ? bounds.width - WIDTH : 0)
-  const petY = bounds.y + bounds.height - HEIGHT
-  const center = { x: petX + WIDTH / 2, y: petY + HEIGHT / 2 }
+  const petX = bounds.x + (bubbleSide === "left" ? bounds.width - petWidth : 0)
+  const petY = bounds.y + bounds.height - petHeight
+  const center = { x: petX + petWidth / 2, y: petY + petHeight / 2 }
   const { workArea } = screen.getDisplayNearestPoint(center)
   const nextSide = center.x < workArea.x + workArea.width / 2 ? "right" : "left"
   const sideChanged = nextSide !== bubbleSide
   bubbleSide = nextSide
 
-  const nextWidth = Math.round(width)
+  const nextWidth = Math.max(MIN_WINDOW_WIDTH, Math.round(width))
   const nextHeight = Math.round(height)
-  const x = petX - (bubbleSide === "left" ? nextWidth - WIDTH : 0)
-  const y = petY + HEIGHT - nextHeight
+  // Keep the pet's feet and horizontal center fixed when its size changes.
+  let x = Math.round(center.x - nextPetWidth / 2 - (bubbleSide === "left" ? nextWidth - nextPetWidth : 0))
+  let y = petY + petHeight - nextHeight
+  if (nextPetWidth !== petWidth || nextPetHeight !== petHeight) {
+    x = Math.max(workArea.x, Math.min(x, workArea.x + workArea.width - nextWidth))
+    y = Math.max(workArea.y, Math.min(y, workArea.y + workArea.height - nextHeight))
+  }
+  petWidth = nextPetWidth
+  petHeight = nextPetHeight
   if (x !== bounds.x || y !== bounds.y || nextWidth !== bounds.width || nextHeight !== bounds.height) {
     win.setBounds({ x, y, width: nextWidth, height: nextHeight })
   }
@@ -178,9 +220,11 @@ function resizeWindow(width, height) {
 function createWindow() {
   if (win) return
   bubbleSide = "left"
+  petWidth = SIZES[currentSize].width
+  petHeight = SIZES[currentSize].height
   win = new BrowserWindow({
-    width: WIDTH,
-    height: HEIGHT,
+    width: Math.max(MIN_WINDOW_WIDTH, petWidth),
+    height: petHeight,
     transparent: true,
     frame: false,
     resizable: false,
@@ -218,12 +262,13 @@ function createWindow() {
   })
 }
 
-ipcMain.on("pet:resize", (_event, { width, height }) => {
-  resizeWindow(width, height)
+ipcMain.on("pet:resize", (_event, { width, height, petWidth, petHeight }) => {
+  resizeWindow(width, height, petWidth, petHeight)
 })
 
 ipcMain.on("pet:layout-ready", () => {
   win?.webContents.send("pet:bubble-side", bubbleSide)
+  win?.webContents.send("pet:size", SIZES[currentSize])
 })
 
 app.on("second-instance", (_event, argv) => {

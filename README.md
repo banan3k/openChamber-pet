@@ -14,6 +14,7 @@ An [OpenChamber](https://opencode.ai) / opencode plugin that shows a small, alwa
 - Subagent session bubbles include a `SUB` badge.
 - Pending Todo items appear as purple dots below the bubbles; the active item pulses blue.
 - Multiple pets: right-click the pet to switch between the pets in `pets/`.
+- Pet sizes: Small, Medium (the current default), and Big. Your selection is saved; speech bubbles keep their readable text size.
 - Hide/show the pet via a `/pet` command or a global shortcut.
 - Closes automatically with OpenChamber (no orphaned windows).
 
@@ -84,6 +85,7 @@ The spritesheet follows the Codex V2 atlas layout: a 192x208 grid of cells, one 
 | --- | --- |
 | Switch pet | Right-click the pet → **Pet** → choose one |
 | Hide pet | Right-click the pet → **Hide pet** |
+| Resize pet | Right-click the pet → **Size** → **Small**, **Medium (default)**, or **Big** |
 | Toggle visibility | Type `/pet` in the chat |
 | Toggle visibility | Press `Cmd+Alt+P` (`Ctrl+Alt+P` on Windows/Linux) |
 
@@ -96,7 +98,7 @@ Environment variables:
 | Variable | Description |
 | --- | --- |
 | `OPENCHAMBER_PET_DIR` | Override the directory that holds pets (default: `<repo>/pets`). |
-| `OPENCHAMBER_PET_CONFIG` | Override the pet-selection config file path (default: `~/.config/openchamber/pet.json`). |
+| `OPENCHAMBER_PET_CONFIG` | Override the pet-selection and size config file path (default: `~/.config/openchamber/pet.json`). |
 | `OPENCHAMBER_PET_PORT` | Fix the local server port (default: a random free port). |
 | `OPENCHAMBER_PET_ELECTRON` | Path to an Electron binary to use instead of the local install. |
 

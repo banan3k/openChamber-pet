@@ -27,7 +27,7 @@ function writePetConfig(config) {
     fs.mkdirSync(path.dirname(petConfigPath()), { recursive: true })
     fs.writeFileSync(petConfigPath(), JSON.stringify(config, null, 2), "utf8")
   } catch (error) {
-    console.error("[openchamber-pet] Failed to persist pet selection:", error)
+    console.error("[openchamber-pet] Failed to persist pet settings:", error)
   }
 }
 
@@ -127,7 +127,9 @@ export async function OpenChamberPet({ client, registerCommand = true }) {
   const server = createPetServer({
     pets,
     defaultPetId,
-    onSelect: (petId) => writePetConfig({ petId }),
+    defaultSize: existing.size,
+    onSelect: (petId) => writePetConfig({ ...readPetConfig(), petId }),
+    onSize: (size) => writePetConfig({ ...readPetConfig(), size }),
   })
 
   const brain = new PetBrain({

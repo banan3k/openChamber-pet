@@ -9,6 +9,32 @@ import { registerPetIntegration } from "./lib/opencode.js"
 import { createPetServer } from "./lib/server.js"
 import { PetBrain } from "./lib/brain.js"
 
+test("pet size defaults, validation, and saved selection survive server recreation", async (t) => {
+  let savedSize
+  const server = createPetServer({ pets: [], defaultPetId: null, onSize: (size) => { savedSize = size } })
+  await server.start(0)
+  t.after(() => server.close())
+  const state = () => fetch(`${server.origin}/state`).then((res) => res.json())
+  assert.equal((await state()).size, "medium")
+  for (const size of ["small", "big", "medium", "big"]) {
+    const res = await fetch(`${server.origin}/size`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ size }),
+    })
+    assert.equal(res.status, 200)
+    assert.equal(savedSize, size)
+    assert.equal((await state()).size, size)
+  }
+  const invalid = await fetch(`${server.origin}/size`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ size: "huge" }),
+  })
+  assert.equal(invalid.status, 400)
+  assert.equal((await state()).size, "big")
+  const restored = createPetServer({ pets: [], defaultPetId: null, defaultSize: savedSize })
+  await restored.start(0)
+  t.after(() => restored.close())
+  assert.equal((await fetch(`${restored.origin}/state`).then((res) => res.json())).size, "big")
+})
+
 async function replayPetEvents(t, events, { active = {}, shells = [], shellList = async () => ({ data: shells }) } = {}) {
   const brain = new PetBrain({ onState() {} })
   t.after(() => brain.dispose())
