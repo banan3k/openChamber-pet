@@ -9,6 +9,243 @@ import { registerPetIntegration } from "./lib/opencode.js"
 import { createPetServer } from "./lib/server.js"
 import { PetBrain } from "./lib/brain.js"
 
+async function replayPetEvents(t, events, { active = {}, shells = [], shellList = async () => ({ data: shells }) } = {}) {
+  const brain = new PetBrain({ onState() {} })
+  t.after(() => brain.dispose())
+  const ready = Promise.withResolvers()
+  const cleanup = await registerPetIntegration({
+    tool: { transform: async (transform) => transform({ add() {} }) },
+    command: { transform: async (transform) => transform({ add() {} }) },
+    session: { active: async () => active },
+    shell: { list: shellList },
+    event: {
+      async *subscribe({ signal }) {
+        for (const event of events) {
+          if (typeof event === "function") await event(brain)
+          else yield event
+        }
+        ready.resolve()
+        await once(signal, "abort")
+      },
+    },
+  }, {
+    toggle() {},
+    event: async ({ event }) => brain.handleEvent(event),
+  })
+  t.after(cleanup)
+  await ready.promise
+  return brain
+}
+
+function shellCreated(id, sessionID) {
+  return { type: "shell.created", data: { info: {
+    id, status: "running", command: "codex exec --ephemeral 'Generate image'",
+    cwd: "/project", shell: "/bin/zsh", file: "/output",
+    metadata: { sessionID }, time: { started: 1 },
+  } } }
+}
+
+function renderQuestion(id, sessionID, parameters = { awaitAnswer: true }) {
+  const data = { sessionID, assistantMessageID: "msg_review", id }
+  return [
+    { type: "session.tool.input.started", data: { ...data, name: "openchamber_render" } },
+    { type: "session.tool.called", data: { ...data, input: { action: "render.page", parameters }, executed: false } },
+    { type: "session.tool.progress", data: { ...data, metadata: { openchamber_render: { action: "render.page" } } } },
+  ]
+}
+
+test("an OpenChamber feedback page shows the question indicator", async (t) => {
+  const brain = await replayPetEvents(t, [
+    { type: "session.execution.started", data: { sessionID: "ses_review" } },
+    ...renderQuestion("call_review", "ses_review"),
+  ])
+  assert.equal(brain.tasks[0].status, "waiting")
+  assert.equal(brain.state, "waiting")
+})
+
+for (const type of ["session.tool.success", "session.tool.failed"]) {
+  test(`${type} clears only the completed feedback page`, async (t) => {
+    const observations = []
+    const brain = await replayPetEvents(t, [
+      ...renderQuestion("call_first", "ses_review"),
+      ...renderQuestion("call_second", "ses_review"),
+      { type, data: { sessionID: "ses_review", assistantMessageID: "msg_review", id: "call_first" } },
+      (brain) => observations.push(brain.tasks[0].status),
+      { type, data: { sessionID: "ses_review", assistantMessageID: "msg_review", id: "call_second" } },
+    ])
+    assert.deepEqual(observations, ["waiting"])
+    assert.equal(brain.tasks[0].status, "working")
+  })
+}
+
+test("answering a feedback page preserves a separate native question", async (t) => {
+  const brain = await replayPetEvents(t, [
+    { type: "form.created", data: { form: { id: "frm_question", sessionID: "ses_review" } } },
+    ...renderQuestion("call_review", "ses_review"),
+    { type: "session.tool.success", data: { sessionID: "ses_review", assistantMessageID: "msg_review", id: "call_review" } },
+  ])
+  assert.equal(brain.tasks[0].status, "waiting")
+})
+
+test("background activity and other sessions do not clear a feedback question", async (t) => {
+  const brain = await replayPetEvents(t, [
+    ...renderQuestion("call_review", "ses_review"),
+    shellCreated("sh_background", "ses_review"),
+    { type: "session.step.started", data: { sessionID: "ses_review" } },
+    ...renderQuestion("call_review", "ses_other"),
+    { type: "session.tool.success", data: { sessionID: "ses_other", assistantMessageID: "msg_review", id: "call_review" } },
+    { type: "shell.exited", data: { id: "sh_background", status: "exited" } },
+  ])
+  assert.equal(brain.tasks.find((task) => task.id === "ses_review").status, "waiting")
+  assert.equal(brain.tasks.find((task) => task.id === "ses_other").status, "working")
+  assert.equal(brain.state, "waiting")
+})
+
+for (const type of ["session.execution.interrupted", "session.execution.failed", "session.deleted"]) {
+  test(`${type} releases a feedback wait even without a tool completion`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    const brain = await replayPetEvents(t, [
+      ...renderQuestion("call_review", "ses_review"),
+      { type, data: { sessionID: "ses_review" } },
+    ])
+    t.mock.timers.tick(5000)
+    assert.equal(brain.tasks.length, 0)
+    assert.equal(brain.state, "idle")
+  })
+}
+
+for (const parameters of [{}, { awaitAnswer: false }, { awaitAnswer: "false" }, { answerLater: true }, { share: { recipients: ["Reviewer"] } }]) {
+  test(`a nonblocking page does not mark the pet waiting: ${JSON.stringify(parameters)}`, async (t) => {
+    const brain = await replayPetEvents(t, [
+      { type: "session.execution.started", data: { sessionID: "ses_review" } },
+      ...renderQuestion("call_review", "ses_review", parameters),
+    ])
+    assert.equal(brain.tasks[0].status, "working")
+  })
+}
+
+test("feedback waits accept flattened inputs and string booleans like OpenChamber", async (t) => {
+  const events = renderQuestion("call_review", "ses_review")
+  events[1].data.input = { awaitAnswer: "true" }
+  const brain = await replayPetEvents(t, events)
+  assert.equal(brain.tasks[0].status, "waiting")
+})
+
+test("a feedback question arriving during startup wins over the active snapshot", async (t) => {
+  const snapshot = Promise.withResolvers()
+  const brain = await replayPetEvents(t, [
+    ...renderQuestion("call_review", "ses_review"),
+    () => snapshot.resolve({ ses_review: { type: "running" } }),
+  ], { active: snapshot.promise })
+  assert.equal(brain.tasks[0].status, "waiting")
+})
+
+test("a background shell keeps the pet working after the assistant finishes", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const brain = await replayPetEvents(t, [
+    { type: "session.execution.started", data: { sessionID: "ses_background" } },
+    shellCreated("sh_codex", "ses_background"),
+    { type: "session.execution.succeeded", data: { sessionID: "ses_background" } },
+  ])
+  t.mock.timers.tick(5000)
+  assert.equal(brain.tasks[0].status, "working")
+  assert.equal(brain.state, "working")
+})
+
+for (const status of ["exited", "killed", "timeout", "deleted"]) {
+  test(`a ${status} background shell releases its bubble when the assistant is idle`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    const brain = await replayPetEvents(t, [
+      { type: "session.execution.started", data: { sessionID: "ses_background" } },
+      shellCreated("sh_codex", "ses_background"),
+      { type: "session.execution.succeeded", data: { sessionID: "ses_background" } },
+      { type: status === "deleted" ? "shell.deleted" : "shell.exited", data: { id: "sh_codex", status } },
+    ])
+    assert.equal(brain.tasks[0].status, "done")
+    assert.equal(brain.state, "review")
+    t.mock.timers.tick(5000)
+    assert.equal(brain.tasks.length, 0)
+    assert.equal(brain.state, "idle")
+  })
+}
+
+test("a shell exiting does not end the assistant's active turn", async (t) => {
+  const brain = await replayPetEvents(t, [
+    { type: "session.execution.started", data: { sessionID: "ses_background" } },
+    shellCreated("sh_codex", "ses_background"),
+    { type: "shell.exited", data: { id: "sh_codex", status: "exited" } },
+  ])
+  assert.equal(brain.tasks[0].status, "working")
+  assert.equal(brain.state, "working")
+})
+
+test("multiple shells are tracked by ID across duplicate shell event channels", async (t) => {
+  const first = shellCreated("sh_first", "ses_background")
+  const brain = await replayPetEvents(t, [
+    first,
+    { type: "session.shell.started", data: { sessionID: "ses_background", shell: first.data.info } },
+    shellCreated("sh_second", "ses_background"),
+    { type: "shell.exited", data: { id: "sh_first", status: "exited" } },
+    { type: "session.shell.ended", data: { sessionID: "ses_background", shell: { ...first.data.info, status: "exited" } } },
+    (brain) => assert.equal(brain.tasks[0].status, "working"),
+    { type: "shell.exited", data: { id: "sh_second", status: "exited" } },
+  ])
+  assert.equal(brain.tasks[0].status, "done")
+})
+
+test("other sessions and animation timers do not hide background work", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const brain = await replayPetEvents(t, [
+    shellCreated("sh_codex", "ses_background"),
+    { type: "session.execution.started", data: { sessionID: "ses_other" } },
+    { type: "session.execution.succeeded", data: { sessionID: "ses_other" } },
+    { type: "session.created", data: { sessionID: "ses_new" } },
+  ])
+  t.mock.timers.tick(5000)
+  assert.equal(brain.state, "working")
+  assert.equal(brain.tasks.length, 1)
+  assert.equal(brain.tasks[0].id, "ses_background")
+  assert.equal(brain.tasks[0].status, "working")
+})
+
+test("background work preserves a pending question indicator", async (t) => {
+  const brain = await replayPetEvents(t, [
+    { type: "form.created", data: { form: { id: "frm_question", sessionID: "ses_background" } } },
+    shellCreated("sh_codex", "ses_background"),
+    { type: "session.execution.succeeded", data: { sessionID: "ses_background" } },
+    { type: "shell.exited", data: { id: "sh_codex", status: "exited" } },
+  ])
+  assert.equal(brain.tasks[0].status, "waiting")
+  assert.equal(brain.state, "waiting")
+})
+
+test("startup restores running session shells but ignores exited and unowned shells", async (t) => {
+  const running = shellCreated("sh_codex", "ses_background").data.info
+  const brain = await replayPetEvents(t, [], { shells: [
+    running,
+    { ...running, id: "sh_done", status: "exited", metadata: { sessionID: "ses_done" } },
+    { ...running, id: "sh_unowned", metadata: {} },
+  ] })
+  assert.equal(brain.state, "working")
+  assert.equal(brain.tasks.length, 1)
+  assert.equal(brain.tasks[0].id, "ses_background")
+})
+
+for (const event of [
+  { type: "shell.exited", data: { id: "sh_codex", status: "exited" } },
+  { type: "session.deleted", data: { sessionID: "ses_background" } },
+]) {
+  test(`${event.type} wins over an older running-shell snapshot`, async (t) => {
+    const snapshot = Promise.withResolvers()
+    const brain = await replayPetEvents(t, [
+      event,
+      () => snapshot.resolve({ data: [shellCreated("sh_codex", "ses_background").data.info] }),
+    ], { shellList: () => snapshot.promise })
+    assert.equal(brain.tasks.length, 0)
+    assert.equal(brain.state, "idle")
+  })
+}
+
 test("the package exposes an OpenCode V2 plugin entrypoint", () => {
   assert.equal(plugin.id, "openchamber-pet")
   assert.equal(typeof plugin.setup, "function")

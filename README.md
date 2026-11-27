@@ -6,9 +6,10 @@ An [OpenChamber](https://opencode.ai) / opencode plugin that shows a small, alwa
 
 - Always-on-top, transparent, frameless pet window that lives in the corner of your screen.
 - Reacts to agent activity: working, waiting for a permission/question, failed, and idle.
+- Keeps the working animation and session bubble active while background shell commands run, even after the assistant finishes its turn.
 - Speech bubbles show the currently running sessions, stacked newest-first, each with a status icon:
   - spinner — working
-  - `?` — waiting for a permission/question answer
+   - `?` — waiting for a permission/question answer or an OpenChamber feedback page (`awaitAnswer`)
   - `✓` — finished
 - Subagent session bubbles include a `SUB` badge.
 - Pending Todo items appear as purple dots below the bubbles; the active item pulses blue.
