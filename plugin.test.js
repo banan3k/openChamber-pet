@@ -8,6 +8,27 @@ import plugin, { removeLegacyPetCommand } from "./index.js"
 import { registerPetIntegration } from "./lib/opencode.js"
 import { createPetServer } from "./lib/server.js"
 import { PetBrain } from "./lib/brain.js"
+import { macAgentElectron } from "./lib/launcher.js"
+
+test("macOS launches the pet from a cached LSUIElement copy of Electron.app", { skip: process.platform !== "darwin" }, (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pet-launcher-"))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const bundle = path.join(root, "dist", "Electron.app")
+  fs.mkdirSync(path.join(bundle, "Contents", "MacOS"), { recursive: true })
+  fs.writeFileSync(path.join(bundle, "Contents", "MacOS", "Electron"), "")
+  const plist = path.join(bundle, "Contents", "Info.plist")
+  fs.writeFileSync(plist, '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleName</key><string>Electron</string></dict></plist>')
+  const cache = path.join(root, "cache")
+
+  const agent = macAgentElectron(path.join(bundle, "Contents", "MacOS", "Electron"), cache)
+  assert.ok(agent.startsWith(cache + path.sep))
+  assert.ok(agent.endsWith(path.join("Electron.app", "Contents", "MacOS", "Electron")))
+  const copied = fs.readFileSync(path.join(agent, "..", "..", "Info.plist"), "utf8")
+  assert.match(copied, /<key>LSUIElement<\/key>\s*<true\/>/)
+  assert.doesNotMatch(fs.readFileSync(plist, "utf8"), /LSUIElement/)
+  assert.equal(macAgentElectron(path.join(bundle, "Contents", "MacOS", "Electron"), cache), agent)
+  assert.equal(macAgentElectron("/usr/local/bin/electron", cache), "/usr/local/bin/electron")
+})
 
 test("pet size defaults, validation, and saved selection survive server recreation", async (t) => {
   let savedSize

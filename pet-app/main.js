@@ -25,6 +25,14 @@ if (!serverUrl) {
 
 const parentPid = readParentPid()
 
+// The stock Electron.app bundle launches as a regular app. Switch to an accessory
+// app before launch finishes so macOS never shows a Dock icon or activates it,
+// including for short-lived second instances that quit immediately.
+if (process.platform === "darwin") {
+  app.setActivationPolicy?.("accessory")
+  app.dock?.hide()
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 
 if (!gotSingleInstanceLock) {
@@ -166,7 +174,8 @@ function showWindow() {
     positionWindow()
     return
   }
-  win.show()
+  // Never steal focus from the app the user is working in.
+  win.showInactive()
 }
 
 function hideWindow() {
@@ -225,6 +234,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: Math.max(MIN_WINDOW_WIDTH, petWidth),
     height: petHeight,
+    show: false,
     transparent: true,
     frame: false,
     resizable: false,
@@ -245,6 +255,7 @@ function createWindow() {
   })
 
   win.setAlwaysOnTop(true, "floating")
+  win.once("ready-to-show", () => win?.showInactive())
   win.loadURL(serverUrl)
 
   win.webContents.on("context-menu", () => {
@@ -290,10 +301,7 @@ app.on("second-instance", (_event, argv) => {
 
 if (gotSingleInstanceLock) {
   app.whenReady().then(async () => {
-    if (process.platform === "darwin") {
-      app.dock?.hide()
-      Menu.setApplicationMenu(null)
-    }
+    if (process.platform === "darwin") Menu.setApplicationMenu(null)
 
     await fetchPets()
     createWindow()
